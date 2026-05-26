@@ -1,0 +1,894 @@
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+
+const ROUTER_MODEL_URL = '/resources/routermodel.glb';
+const PC_MODEL_URL = '/resources/pcmodel.glb';
+const SWITCH_MODEL_URL = '/resources/switchmodel.glb';
+
+export function createRoom3(scene, camera, renderer) {
+const LAB_MODEL_URL = '/resources/lab4.glb';
+const SCREEN_TEXTURE_URL = '/resources/screen2.jpg';
+
+const CABLE_RULES = { 'router-switch':'straight', 'pc1-switch':'straight', 'pc2-switch':'straight', 'pc1-pc2':'crossover', 'switch-switch':'crossover' };
+const CONN_PAIRS  = { 1:'router-switch', 2:'pc1-switch', 3:'pc2-switch', 4:'pc1-pc2' };
+const CONN_LABELS = { 1:'Router → Switch', 2:'Switch → PC1', 3:'Switch → PC2', 4:'PC1 ↔ PC2' };
+const TOTAL_CONNS = 4;
+
+const state = {
+  routerOn:false, selectedCableType:null, activeConn:null,
+  cables:{rs:false,sp1:false,sp2:false,pp:false},
+  positions:{}, packets:[], indicators:{},
+  powerLight:null, ceilingLights:{light1:null,light2:null}, lightStates:{light1:true,light2:true},
+  vrCableHeld:false, vrCableStart:null, vrTempCable:null,
+  vrHoveredNode:null, vrFirstNode:null,
+  moveSpeed:0.03, playerRig:null,
+  correctConns:0, wrongAttempts:0, vrSessionEnded:false,
+};
+
+const roomW=10, roomH=5, roomD=10;
+const mkMat = (color, rough=0.8, metal=0) => new THREE.MeshStandardMaterial({color, roughness:rough, metalness:metal});
+
+const room3Group = new THREE.Group();
+scene.add(room3Group);
+
+// ── FLOOR ──
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(roomW,roomD), mkMat(0x8b7355,0.9));
+floor.rotation.x = -Math.PI/2; floor.receiveShadow=true; room3Group.add(floor);
+[-4,-3,-2,-1,0,1,2,3,4].forEach(i=>{
+  const g1=new THREE.Mesh(new THREE.PlaneGeometry(0.02,roomD),new THREE.MeshStandardMaterial({color:0x6b5535}));
+  g1.rotation.x=-Math.PI/2; g1.position.set(i,0.001,0); room3Group.add(g1);
+  const g2=new THREE.Mesh(new THREE.PlaneGeometry(roomW,0.02),new THREE.MeshStandardMaterial({color:0x6b5535}));
+  g2.rotation.x=-Math.PI/2; g2.position.set(0,0.001,i); room3Group.add(g2);
+});
+
+// ── WALLS / CEILING ──
+const wallMat = mkMat(0xd4c9b0,0.9);
+[
+  {pos:[0,roomH/2,-roomD/2],rot:[0,0,0]}, {pos:[0,roomH/2,roomD/2],rot:[0,Math.PI,0]},
+  {pos:[-roomW/2,roomH/2,0],rot:[0,Math.PI/2,0]}, {pos:[roomW/2,roomH/2,0],rot:[0,-Math.PI/2,0]},
+].forEach(({pos,rot})=>{
+  const w=new THREE.Mesh(new THREE.PlaneGeometry(roomW,roomH),wallMat.clone());
+  w.position.set(...pos); w.rotation.set(...rot); w.receiveShadow=true; room3Group.add(w);
+});
+const ceiling=new THREE.Mesh(new THREE.PlaneGeometry(roomW,roomD),mkMat(0xf0ece0,0.9));
+ceiling.rotation.x=Math.PI/2; ceiling.position.set(0,roomH,0); room3Group.add(ceiling);
+
+// ── CORNICES + BASEBOARDS ──
+const corniceH=0.12, corniceD=0.1, baseH=0.1, baseD=0.06;
+const corniceMat=mkMat(0xe8e0d0,0.7), baseMat=mkMat(0xc8b89a,0.7);
+[
+  {pos:[0,roomH-corniceH/2,-roomD/2+corniceD/2],w:roomW,mat:corniceMat},
+  {pos:[0,roomH-corniceH/2, roomD/2-corniceD/2],w:roomW,mat:corniceMat,ry:Math.PI},
+  {pos:[-roomW/2+corniceD/2,roomH-corniceH/2,0],w:roomD,mat:corniceMat,ry:Math.PI/2},
+  {pos:[ roomW/2-corniceD/2,roomH-corniceH/2,0],w:roomD,mat:corniceMat,ry:-Math.PI/2},
+  {pos:[0,baseH/2,-roomD/2+baseD/2],w:roomW,h:baseH,d:baseD,mat:baseMat},
+  {pos:[0,baseH/2, roomD/2-baseD/2],w:roomW,h:baseH,d:baseD,mat:baseMat,ry:Math.PI},
+  {pos:[-roomW/2+baseD/2,baseH/2,0],w:roomD,h:baseH,d:baseD,mat:baseMat,ry:Math.PI/2},
+  {pos:[ roomW/2-baseD/2,baseH/2,0],w:roomD,h:baseH,d:baseD,mat:baseMat,ry:-Math.PI/2},
+].forEach(({pos,w,h=corniceH,d=corniceD,mat,ry=0})=>{
+  const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);
+  m.position.set(...pos); m.rotation.y=ry; room3Group.add(m);
+});
+
+// ── DOOR ──
+const doorGroup=new THREE.Group();
+const frameMat=mkMat(0x5c3d1e,0.6);
+[[0.05,1.05,0,0.1,2.1,0.15],[-0.9,1.05,0,0.1,2.1,0.15],[-0.425,2.15,0,0.95,0.1,0.15]].forEach(([x,y,z,w,h,d])=>{
+  const f=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),frameMat); f.position.set(x,y,z); doorGroup.add(f);
+});
+const doorPanel=new THREE.Mesh(new THREE.BoxGeometry(0.85,2.0,0.07),mkMat(0x8B5E3C,0.5));
+doorPanel.position.set(-0.425,1.0,0); doorGroup.add(doorPanel);
+[[0.045,1.5],[0.045,0.5]].forEach(([pz,py])=>{
+  const d=new THREE.Mesh(new THREE.BoxGeometry(0.7,0.8,0.02),mkMat(0x7a5230,0.5));
+  d.position.set(-0.425,py,pz); doorGroup.add(d);
+});
+const handleMat=new THREE.MeshStandardMaterial({color:0xd4af37,roughness:0.1,metalness:0.9});
+const handle=new THREE.Mesh(new THREE.CylinderGeometry(0.015,0.015,0.12,8),handleMat);
+handle.rotation.x=Math.PI/2; handle.position.set(0,1.0,0.05); doorGroup.add(handle);
+const handlePlate=new THREE.Mesh(new THREE.BoxGeometry(0.04,0.15,0.02),handleMat);
+handlePlate.position.set(0,1.0,0.04); doorGroup.add(handlePlate);
+doorGroup.position.set(-roomW/2+0.08,0,-1.0); doorGroup.rotation.y=Math.PI/2;
+doorGroup.userData.kind='backDoor'; room3Group.add(doorGroup);
+
+// ── BOARD ──
+const BOARD_W=2.8, BOARD_H=1.8;
+const boardCanvas=document.createElement('canvas');
+boardCanvas.width=1024; boardCanvas.height=640;
+const boardCtx=boardCanvas.getContext('2d');
+const boardTex=new THREE.CanvasTexture(boardCanvas);
+
+function roundRect(ctx,x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.lineTo(x+w-r,y); ctx.quadraticCurveTo(x+w,y,x+w,y+r);
+  ctx.lineTo(x+w,y+h-r); ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+  ctx.lineTo(x+r,y+h); ctx.quadraticCurveTo(x,y+h,x,y+h-r);
+  ctx.lineTo(x,y+r); ctx.quadraticCurveTo(x,y,x+r,y);
+  ctx.closePath();
+}
+function drawBoardIdle(){
+  const c=boardCtx, w=boardCanvas.width, h=boardCanvas.height;
+  c.clearRect(0,0,w,h);
+  c.fillStyle='#0f172a'; roundRect(c,0,0,w,h,24); c.fill();
+  c.strokeStyle='rgba(0,212,255,0.25)'; c.lineWidth=4; roundRect(c,2,2,w-4,h-4,22); c.stroke();
+  c.fillStyle='#334155'; c.font='bold 36px Segoe UI, Arial';
+  c.textAlign='center'; c.textBaseline='middle';
+  c.fillText('VR дасгал явагдаж байна...', w/2, h/2);
+  boardTex.needsUpdate=true;
+}
+drawBoardIdle();
+
+const boardGroup=new THREE.Group();
+const frameB=new THREE.Mesh(
+  new THREE.BoxGeometry(BOARD_W+0.1,BOARD_H+0.1,0.04),
+  new THREE.MeshStandardMaterial({color:0x1e293b,roughness:0.4,metalness:0.7})
+);
+frameB.position.z=-0.022; boardGroup.add(frameB);
+boardGroup.add(new THREE.Mesh(
+  new THREE.PlaneGeometry(BOARD_W,BOARD_H),
+  new THREE.MeshBasicMaterial({map:boardTex,side:THREE.FrontSide})
+));
+boardGroup.position.set(0,1.9,-roomD/2+0.12);
+room3Group.add(boardGroup);
+
+
+// ── VR CONTROLLERS ──
+const clickableObjects=[];
+const raycaster=new THREE.Raycaster();
+const mouse=new THREE.Vector2();
+const _tempMatrix = new THREE.Matrix4();
+const _vrRaycaster = new THREE.Raycaster();
+const ctrlR=renderer.xr.getController(0);
+
+const rayGeom=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,0),new THREE.Vector3(0,0,-3)]);
+const rayMat=new THREE.LineBasicMaterial({color:0x00d4ff,transparent:true,opacity:0.75,depthTest:false});
+const rayLine=new THREE.Line(rayGeom,rayMat);
+ctrlR.add(rayLine);
+
+const hoverSphere=new THREE.Mesh(new THREE.SphereGeometry(0.13,16,16),new THREE.MeshBasicMaterial({color:0x00ffcc,transparent:true,opacity:0.35,wireframe:true}));
+hoverSphere.visible=false; room3Group.add(hoverSphere);
+
+const firstNodeMarker=new THREE.Mesh(new THREE.SphereGeometry(0.1,16,16),new THREE.MeshBasicMaterial({color:0xffaa00,transparent:true,opacity:0.6,wireframe:true}));
+firstNodeMarker.visible=false; room3Group.add(firstNodeMarker);
+
+renderer.xr.addEventListener('sessionstart',()=>{
+  document.body.classList.add('vr-active');
+  state.vrSessionEnded=false;
+  const overlay=document.getElementById('vrResultOverlay');
+  if(overlay) overlay.style.display='none';
+  setStatus('VR горимд орлоо! A=Router B=Reset X=Straight Y=Crossover','success');
+});
+renderer.xr.addEventListener('sessionend',()=>{
+  document.body.classList.remove('vr-active');
+  state.vrSessionEnded=true;
+  showVRResult();
+  setStatus('VR-с гарлаа.','');
+});
+
+function showVRResult() {
+  const overlay = document.getElementById('vrResultOverlay');
+  if (!overlay) return;
+  overlay.style.display = 'block';
+  const msg = document.getElementById('resultMsg');
+  if (msg) {
+    msg.innerHTML = `<h3>Дасгалын дүн</h3>
+      <p>Зөв холболт: ${state.correctConns} / ${TOTAL_CONNS}</p>
+      <p>Алдаа: ${state.wrongAttempts}</p>`;
+  }
+}
+window.hideVRResult=()=>{ const o=document.getElementById('vrResultOverlay'); if(o) o.style.display='none'; };
+window.exitVR=()=>{ const s=renderer.xr.getSession(); if(s) s.end(); else setStatus('VR session идэвхгүй.','error'); };
+
+// ── CABLE TYPE ──
+function setCableType(type){
+  state.selectedCableType=type;
+  state.vrFirstNode=null; firstNodeMarker.visible=false;
+  document.getElementById('btnStraight')?.classList.toggle('active',type==='straight');
+  document.getElementById('btnCrossover')?.classList.toggle('active',type==='crossover');
+  setStatus(`${type==='straight'?'🟢 Straight':'🟠 Crossover'} кабель сонгогдлоо`,'');
+}
+window.setCableType=setCableType;
+
+function selectConn(n){
+  if(!state.routerOn){setStatus('Эхлээд Router асаана уу!','error');return;}
+  if(!state.selectedCableType){setStatus('Эхлээд кабелийн төрөл сонгоно уу!','error');return;}
+  state.activeConn=n;
+  document.querySelectorAll('.connBtn').forEach((b,i)=>b.classList.toggle('active',i===n-1));
+  setStatus(`${CONN_LABELS[n]} → ${state.selectedCableType} кабелиар холбоно`,'');
+}
+window.selectConn=selectConn;
+
+const CONN_KEYS={1:'rs',2:'sp1',3:'sp2',4:'pp'};
+const cableObjects={rs:null,sp1:null,sp2:null,pp:null};
+const cableLabels={};
+
+function validateAndConnect(connIndex){
+  if(!state.routerOn){setStatus('Router асаагаагүй!','error');return;}
+  if(!state.selectedCableType){setStatus('Кабелийн төрөл сонгоно уу!','error');return;}
+  const required=CABLE_RULES[CONN_PAIRS[connIndex]];
+  const chosen=state.selectedCableType;
+  const key=CONN_KEYS[connIndex];
+  if(chosen===required){
+    drawCable(key,chosen);
+    state.correctConns++;
+    setStatus(`✅ Зөв! ${CONN_LABELS[connIndex]} — ${chosen}`,'success');
+    updateScoreBoard(); checkAllConnected();
+  } else {
+    state.wrongAttempts++;
+    setStatus(`❌ Буруу! ${CONN_LABELS[connIndex]}-д ${required} хэрэгтэй`,'error');
+    updateScoreBoard();
+    Object.values(cableObjects).forEach(c=>{if(c){const o=c.material.color.clone();c.material.color.setHex(0xff0000);setTimeout(()=>{if(c.material)c.material.color.copy(o);},400);}});
+  }
+  state.activeConn=null; state.vrFirstNode=null; firstNodeMarker.visible=false;
+  document.querySelectorAll('.connBtn').forEach(b=>b.classList.remove('active'));
+}
+
+function drawCable(key,cableType){
+  const p=state.positions; if(!p.router) return;
+  if(cableObjects[key]){room3Group.remove(cableObjects[key]);cableObjects[key]=null;}
+  if(cableLabels[key]){room3Group.remove(cableLabels[key]);cableLabels[key]=null;}
+  const pairs={rs:['router','switch1'],sp1:['switch1','pc1'],sp2:['switch1','pc2'],pp:['pc1','pc2']};
+  const [a,b]=pairs[key];
+  const start=p[a].clone(), end=p[b].clone();
+  const color=cableType==='straight'?0x4ade80:0xf97316;
+  cableObjects[key]=makeCableMesh(start,end,color);
+  const mid=new THREE.Vector3().addVectors(start,end).multiplyScalar(0.5); mid.y+=0.22;
+  cableLabels[key]=makeFloatingLabel(cableType==='straight'?'Straight':'Crossover',color,mid);
+  state.cables[key]=true;
+  if(key==='rs') hideDashedCable();
+  updateStatus();
+}
+
+function makeFloatingLabel(text,color,position){
+  const c=document.createElement('canvas'); c.width=256; c.height=64;
+  const ctx=c.getContext('2d');
+  ctx.fillStyle='rgba(0,0,0,0.72)'; ctx.roundRect(4,4,248,56,12); ctx.fill();
+  const hex='#'+color.toString(16).padStart(6,'0');
+  ctx.strokeStyle=hex; ctx.lineWidth=3; ctx.roundRect(4,4,248,56,12); ctx.stroke();
+  ctx.fillStyle=hex; ctx.font='bold 28px Segoe UI,Arial'; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(text,128,34);
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),transparent:true,depthTest:false}));
+  sp.scale.set(0.45,0.11,1); sp.position.copy(position); room3Group.add(sp); return sp;
+}
+
+// ── RESET ──
+function resetCables(){
+  ['rs','sp1','sp2','pp'].forEach(k=>{
+    if(cableObjects[k]){room3Group.remove(cableObjects[k]);cableObjects[k]=null;}
+    if(cableLabels[k]){room3Group.remove(cableLabels[k]);cableLabels[k]=null;}
+    state.cables[k]=false;
+  });
+  state.packets.forEach(p=>room3Group.remove(p.mesh)); state.packets.length=0;
+  state.activeConn=null; state.vrFirstNode=null;
+  state.correctConns=0; state.wrongAttempts=0;
+  firstNodeMarker.visible=false;
+  document.querySelectorAll('.connBtn').forEach(b=>b.classList.remove('active'));
+  document.getElementById('resultMsg') && (document.getElementById('resultMsg').innerHTML='');
+  showDashedCable(); updateStatus(); updateScoreBoard(); setStatus('Кабелиуд арилгагдлаа.','');
+}
+window.resetCables=resetCables;
+
+// ── DESKTOP CLICK ──
+function onCanvasClick(e){
+  if(!room3Group.visible || !state.activeConn) return;
+  mouse.x=(e.clientX/innerWidth)*2-1; mouse.y=-(e.clientY/innerHeight)*2+1;
+  raycaster.setFromCamera(mouse,camera);
+  const hits=raycaster.intersectObjects(clickableObjects,true);
+  if(!hits.length) return;
+  const nodeName=hits[0].object.userData.nodeName; if(!nodeName) return;
+  const needed={1:['router','switch'],2:['switch','pc1'],3:['switch','pc2'],4:['pc1','pc2']}[state.activeConn];
+  if(needed&&needed.includes(nodeName)) validateAndConnect(state.activeConn);
+  else setStatus('Буруу объект дарлаа!','error');
+}
+function onCanvasMove(e){
+  if(!room3Group.visible){
+    if(document.body.style.cursor==='pointer') document.body.style.cursor='default';
+    return;
+  }
+  if(!state.activeConn){
+    document.body.style.cursor='default';
+    return;
+  }
+  mouse.x=(e.clientX/innerWidth)*2-1; mouse.y=-(e.clientY/innerHeight)*2+1;
+  raycaster.setFromCamera(mouse,camera);
+  const hits=raycaster.intersectObjects(clickableObjects,true);
+  document.body.style.cursor=(hits.length&&hits[0].object.userData.nodeName)?'pointer':'default';
+}
+renderer.domElement.addEventListener('click', onCanvasClick);
+renderer.domElement.addEventListener('mousemove', onCanvasMove);
+
+// ── VR TRIGGER ──
+function resolveNodeHit(hit){
+  const nodeName=hit?.object?.userData?.nodeName;
+  return nodeName ? { hit, nodeName } : null;
+}
+function getNodeHitFromRaycaster(activeRaycaster){
+  const hits=activeRaycaster.intersectObjects(clickableObjects,true);
+  return hits.length ? resolveNodeHit(hits[0]) : null;
+}
+function getNodeHitForController(controller){
+  const m=new THREE.Matrix4(); m.identity().extractRotation(controller.matrixWorld);
+  const rc=new THREE.Raycaster();
+  rc.ray.origin.setFromMatrixPosition(controller.matrixWorld);
+  rc.ray.direction.set(0,0,-1).applyMatrix4(m);
+  const hits=rc.intersectObjects(clickableObjects,true);
+  return hits.length ? resolveNodeHit(hits[0]) : null;
+}
+function onVRTrigger(hitInfo){
+  if(!room3Group.visible) return false;
+  if(!state.routerOn){setStatus('Router асаана уу! [A]','error');return;}
+  if(!state.selectedCableType){setStatus('Кабель төрөл сонгоно уу! [X/Y]','error');return;}
+  const hit=vrRayHit(); if(!hit) return;
+  const nodeName=hit.object.userData.nodeName; if(!nodeName) return;
+  if(state.vrFirstNode){
+    const sorted=[state.vrFirstNode,nodeName].sort().join('-');
+    const connIdx={'router-switch':1,'pc1-switch':2,'pc2-switch':3,'pc1-pc2':4}[sorted]||null;
+    if(connIdx){ selectConn(connIdx); validateAndConnect(connIdx); vrFlash(hit.point,state.selectedCableType==='straight'?0x4ade80:0xf97316); }
+    else setStatus(`❌ "${state.vrFirstNode}" ↔ "${nodeName}" холболт тодорхойгүй`,'error');
+    state.vrFirstNode=null; firstNodeMarker.visible=false; rayMat.color.setHex(0x00d4ff);
+  } else {
+    state.vrFirstNode=nodeName;
+    const wp=new THREE.Vector3(); hit.object.getWorldPosition(wp);
+    firstNodeMarker.position.copy(wp); firstNodeMarker.visible=true;
+    rayMat.color.setHex(0xffaa00);
+    setStatus(`✅ "${nodeName}" сонгогдлоо — хоёрдох node дарна уу`,'');
+    vrPulse(nodeName);
+  }
+}
+
+function onVRGripDown(){
+  const hit=vrRayHit(); if(!hit||!hit.object.userData.nodeName) return;
+  state.vrCableHeld=true; state.vrCableStart=hit.object.userData.nodeName;
+  state.vrFirstNode=null; firstNodeMarker.visible=false; rayMat.color.setHex(0xffaa00);
+}
+function onVRGripUp(){
+  if(!state.vrCableHeld) return;
+  state.vrCableHeld=false; rayMat.color.setHex(0x00d4ff);
+  if(state.vrTempCable){room3Group.remove(state.vrTempCable);state.vrTempCable=null;}
+  const hit=vrRayHit();
+  if(!hit||!hit.object.userData.nodeName){setStatus('Холбогдсонгүй','error');state.vrCableStart=null;return;}
+  const sorted=[state.vrCableStart,hit.object.userData.nodeName].sort().join('-');
+  const connIdx={'router-switch':1,'pc1-switch':2,'pc2-switch':3,'pc1-pc2':4}[sorted]||null;
+  if(connIdx){ selectConn(connIdx); validateAndConnect(connIdx); vrFlash(hit.point,state.selectedCableType==='straight'?0x4ade80:0xf97316); }
+  else setStatus(`❌ "${state.vrCableStart}" → "${hit.object.userData.nodeName}" холболт байхгүй`,'error');
+  state.vrCableStart=null;
+}
+
+function processVRNodeHit(hitInfo){
+  if(!room3Group.visible) return false;
+  if(!state.routerOn){setStatus('Router асаана уу! [A]','error');return true;}
+  if(!state.selectedCableType){setStatus('Кабель төрөл сонгоно уу! [X/Y]','error');return true;}
+  if(!hitInfo) return false;
+  const { hit, nodeName } = hitInfo;
+  if(state.vrFirstNode){
+    const sorted=[state.vrFirstNode,nodeName].sort().join('-');
+    const connIdx={'router-switch':1,'pc1-switch':2,'pc2-switch':3,'pc1-pc2':4}[sorted]||null;
+    if(connIdx){
+      selectConn(connIdx);
+      validateAndConnect(connIdx);
+      vrFlash(hit.point,state.selectedCableType==='straight'?0x4ade80:0xf97316);
+    } else {
+      setStatus(`❌ "${state.vrFirstNode}" ↔ "${nodeName}" холболт тодорхойгүй`,'error');
+    }
+    state.vrFirstNode=null;
+    firstNodeMarker.visible=false;
+    rayMat.color.setHex(0x00d4ff);
+    return true;
+  }
+
+  state.vrFirstNode=nodeName;
+  const wp=new THREE.Vector3();
+  hit.object.getWorldPosition(wp);
+  firstNodeMarker.position.copy(wp);
+  firstNodeMarker.visible=true;
+  rayMat.color.setHex(0xffaa00);
+  setStatus(`✅ "${nodeName}" сонгогдлоо — хоёрдох node дарна уу`,'');
+  vrPulse(nodeName);
+  return true;
+}
+
+function beginVRGrip(controller){
+  if(!room3Group.visible) return false;
+  const hitInfo=getNodeHitForController(controller);
+  if(!hitInfo) return false;
+  state.vrCableHeld=true;
+  state.vrCableStart=hitInfo.nodeName;
+  state.vrFirstNode=null;
+  firstNodeMarker.visible=false;
+  rayMat.color.setHex(0xffaa00);
+  return true;
+}
+
+function endVRGrip(controller){
+  if(!room3Group.visible || !state.vrCableHeld) return false;
+  state.vrCableHeld=false;
+  rayMat.color.setHex(0x00d4ff);
+  if(state.vrTempCable){
+    room3Group.remove(state.vrTempCable);
+    state.vrTempCable=null;
+  }
+  const hitInfo=getNodeHitForController(controller);
+  if(!hitInfo){
+    setStatus('Холбогдсонгүй','error');
+    state.vrCableStart=null;
+    return true;
+  }
+  const sorted=[state.vrCableStart,hitInfo.nodeName].sort().join('-');
+  const connIdx={'router-switch':1,'pc1-switch':2,'pc2-switch':3,'pc1-pc2':4}[sorted]||null;
+  if(connIdx){
+    selectConn(connIdx);
+    validateAndConnect(connIdx);
+    vrFlash(hitInfo.hit.point,state.selectedCableType==='straight'?0x4ade80:0xf97316);
+  } else {
+    setStatus(`❌ "${state.vrCableStart}" → "${hitInfo.nodeName}" холболт байхгүй`,'error');
+  }
+  state.vrCableStart=null;
+  return true;
+}
+
+const vrBtns={A:false,B:false,X:false,Y:false,MENU:false};
+function handleVRGamepad(){
+  const session=renderer.xr.getSession(); if(!session) return;
+  Array.from(session.inputSources ?? []).forEach(src=>{
+    const gp=src.gamepad; if(!gp) return;
+    if(src.handedness==='right'){
+      if(gp.buttons[4]?.pressed&&!vrBtns.A){vrBtns.A=true;togglePower();}else if(!gp.buttons[4]?.pressed)vrBtns.A=false;
+      if(gp.buttons[5]?.pressed&&!vrBtns.B){vrBtns.B=true;resetCables();}else if(!gp.buttons[5]?.pressed)vrBtns.B=false;
+      if(!vrBtns.MENU&&gp.buttons[3]?.pressed){vrBtns.MENU=true;window.exitVR();}else if(!gp.buttons[3]?.pressed)vrBtns.MENU=false;
+    }
+    if(src.handedness==='left'){
+      if(gp.buttons[4]?.pressed&&!vrBtns.X){vrBtns.X=true;setCableType('straight');}else if(!gp.buttons[4]?.pressed)vrBtns.X=false;
+      if(gp.buttons[5]?.pressed&&!vrBtns.Y){vrBtns.Y=true;setCableType('crossover');}else if(!gp.buttons[5]?.pressed)vrBtns.Y=false;
+    }
+  });
+}
+
+// ── VR HOVER ──
+const nodeToKey={router:'router',switch:'switch1',pc1:'pc1',pc2:'pc2'};
+function updateVRHover(){
+  if(!renderer.xr.isPresenting) return;
+  const hit=vrRayHit();
+  if(hit&&hit.object.userData.nodeName){
+    const wp=new THREE.Vector3(); hit.object.getWorldPosition(wp);
+    hoverSphere.position.copy(wp); hoverSphere.visible=true;
+    rayLine.geometry.setFromPoints([new THREE.Vector3(0,0,0),new THREE.Vector3(0,0,-hit.distance)]);
+  } else {
+    hoverSphere.visible=false;
+    rayLine.geometry.setFromPoints([new THREE.Vector3(0,0,0),new THREE.Vector3(0,0,-3)]);
+  }
+  const activeNode=state.vrCableHeld?state.vrCableStart:(state.vrFirstNode||null);
+  if(activeNode){
+    if(state.vrTempCable) room3Group.remove(state.vrTempCable);
+    const sp=state.positions[nodeToKey[activeNode]];
+    if(sp){const ep=new THREE.Vector3();ctrlR.getWorldPosition(ep);state.vrTempCable=makeCableMesh(sp.clone(),ep,state.selectedCableType==='crossover'?0xf97316:0x4ade80);}
+  } else if(state.vrTempCable){
+    room3Group.remove(state.vrTempCable); state.vrTempCable=null;
+  }
+}
+
+function vrRayHit(){
+  _tempMatrix.identity().extractRotation(ctrlR.matrixWorld);
+  _vrRaycaster.ray.origin.setFromMatrixPosition(ctrlR.matrixWorld);
+  _vrRaycaster.ray.direction.set(0,0,-1).applyMatrix4(_tempMatrix);
+  const hits=_vrRaycaster.intersectObjects(clickableObjects,true);
+  return hits.length?hits[0]:null;
+}
+function vrPulse(nodeName){
+  const pos=state.positions[nodeToKey[nodeName]]; if(!pos) return;
+  const ring=new THREE.Mesh(new THREE.RingGeometry(0.1,0.15,32),new THREE.MeshBasicMaterial({color:0x00d4ff,transparent:true,opacity:0.8,side:THREE.DoubleSide}));
+  ring.position.copy(pos); ring.rotation.x=-Math.PI/2; room3Group.add(ring);
+  let t=0; const anim=()=>{t+=0.04;ring.scale.setScalar(1+t*2);ring.material.opacity=Math.max(0,0.8-t);if(t<1)requestAnimationFrame(anim);else room3Group.remove(ring);}; anim();
+}
+function vrFlash(pos,color){
+  const l=new THREE.PointLight(color,5,2); l.position.copy(pos); room3Group.add(l);
+  let v=5; const fade=()=>{v-=0.3;l.intensity=v;if(v>0)requestAnimationFrame(fade);else room3Group.remove(l);}; fade();
+}
+
+// ── CABLE MESH ──
+function makeCableMesh(start,end,color){
+  const mid=new THREE.Vector3().addVectors(start,end).multiplyScalar(0.5); mid.y-=0.18;
+  const curve=new THREE.QuadraticBezierCurve3(start,mid,end);
+  const pts=curve.getPoints(40);
+  const mesh=new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts),40,0.016,8,false),
+    new THREE.MeshStandardMaterial({color,emissive:0x000000,emissiveIntensity:0})
+  );
+  room3Group.add(mesh); return mesh;
+}
+
+// ── DASHED CABLE ──
+const dashedState={segs:[],fillT:0,filling:false,done:false,TOTAL:20};
+function buildDashedCable(fromPos,toPos){
+  dashedState.segs.forEach(s=>{room3Group.remove(s.dash);room3Group.remove(s.fill)});
+  dashedState.segs=[];
+  const mid=new THREE.Vector3((fromPos.x+toPos.x)*0.5,Math.max(fromPos.y,toPos.y)+0.2,(fromPos.z+toPos.z)*0.5);
+  const curve=new THREE.QuadraticBezierCurve3(fromPos.clone(),mid,toPos.clone());
+  const N=dashedState.TOTAL;
+  for(let i=0;i<N;i++){
+    const t0=i/N,t1=(i+0.55)/N;
+    const pts=[]; for(let s=0;s<=8;s++) pts.push(curve.getPoint(THREE.MathUtils.clamp(t0+(t1-t0)*(s/8),0,1)));
+    const geo=new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts),8,0.012,6,false);
+    const dashMesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x445566,transparent:true,opacity:0.5}));
+    room3Group.add(dashMesh);
+    const fillMesh=new THREE.Mesh(geo.clone(),new THREE.MeshBasicMaterial({color:0x00ff88,transparent:true,opacity:0}));
+    fillMesh.visible=false; room3Group.add(fillMesh);
+    dashedState.segs.push({dash:dashMesh,fill:fillMesh});
+  }
+}
+function hideDashedCable(){dashedState.segs.forEach(s=>{s.dash.visible=false;s.fill.visible=false;});}
+function showDashedCable(){dashedState.segs.forEach(s=>{s.dash.visible=true;s.fill.visible=false;});dashedState.fillT=0;dashedState.filling=false;dashedState.done=false;}
+function startDashedFill(){if(state.cables.rs)return;dashedState.fillT=0;dashedState.filling=true;dashedState.done=false;}
+function stopDashedFill(){dashedState.filling=false;dashedState.done=false;dashedState.fillT=0;dashedState.segs.forEach(s=>s.fill.visible=false);}
+function updateDashedCable(delta){
+  if(!dashedState.segs.length) return;
+  if(state.cables.rs){hideDashedCable();return;}
+  const N=dashedState.TOTAL;
+  if(dashedState.done){
+    const p=0.5+0.5*Math.sin(Date.now()*0.004);
+    dashedState.segs.forEach(s=>{s.fill.visible=true;s.fill.material.opacity=0.5+p*0.5;}); return;
+  }
+  if(!dashedState.filling) return;
+  dashedState.fillT=Math.min(1,dashedState.fillT+delta*1.2);
+  const visCount=Math.floor(dashedState.fillT*N);
+  for(let i=0;i<N;i++){
+    const s=dashedState.segs[i];
+    if(i<visCount){s.fill.visible=true;s.fill.material.opacity=i===visCount-1?1.0:0.85;}
+    else s.fill.visible=false;
+  }
+  if(dashedState.fillT>=1){dashedState.done=true;dashedState.filling=false;}
+}
+
+// ── WIFI + PHONE ──
+const wifiGroup=new THREE.Group(); room3Group.add(wifiGroup);
+const wifiRings=[]; let wifiPhase=0, phoneObj=null, wifiLineMesh=null;
+
+function createWifiRings(rPos){
+  wifiRings.forEach(r=>wifiGroup.remove(r)); wifiRings.length=0;
+  for(let i=1;i<=3;i++){
+    const r=new THREE.Mesh(new THREE.TorusGeometry(i*0.18,0.012,8,32),new THREE.MeshBasicMaterial({color:0x00d4ff,transparent:true,opacity:0}));
+    r.position.copy(rPos); r.position.y+=0.3; r.rotation.x=Math.PI/2; r.userData.phase=(i-1)*0.6;
+    wifiGroup.add(r); wifiRings.push(r);
+  }
+}
+function createPhone(rPos){
+  const g=new THREE.Group();
+  g.add(Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.08,0.16,0.012),new THREE.MeshStandardMaterial({color:0x111111,roughness:0.3,metalness:0.8}))));
+  const scr=new THREE.Mesh(new THREE.BoxGeometry(0.065,0.13,0.013),new THREE.MeshBasicMaterial({color:0x1a88ff}));
+  scr.position.z=0.001; g.add(scr);
+  g.position.set(rPos.x+0.5,rPos.y+0.15,rPos.z+0.3); g.rotation.y=-0.5;
+  room3Group.add(g); return g;
+}
+function createWifiLine(fromPos,toPos){
+  if(wifiLineMesh) room3Group.remove(wifiLineMesh);
+  const geo=new THREE.BufferGeometry().setFromPoints([fromPos.clone().add(new THREE.Vector3(0,0.3,0)),toPos.clone()]);
+  wifiLineMesh=new THREE.Line(geo,new THREE.LineDashedMaterial({color:0x00d4ff,dashSize:0.08,gapSize:0.05,transparent:true,opacity:0.8}));
+  wifiLineMesh.computeLineDistances(); room3Group.add(wifiLineMesh);
+}
+function updateWifi(delta){
+  if(!state.routerOn){wifiRings.forEach(r=>r.material.opacity=0);return;}
+  wifiPhase+=delta;
+  wifiRings.forEach(ring=>{
+    const p=(wifiPhase*0.9+ring.userData.phase)%2;
+    if(p<1){ring.scale.setScalar(0.4+p*0.9);ring.material.opacity=0.75*(1-p);}
+    else{ring.scale.setScalar(0.4);ring.material.opacity=0;}
+  });
+  if(phoneObj) phoneObj.position.y+=Math.sin(wifiPhase*1.5)*0.0003;
+}
+function updateWifiLine(){
+  if(!wifiLineMesh||!phoneObj||!state.positions.router) return;
+  const pts=[state.positions.router.clone().add(new THREE.Vector3(0,0.3,0)),phoneObj.position.clone()];
+  wifiLineMesh.geometry.dispose(); wifiLineMesh.geometry=new THREE.BufferGeometry().setFromPoints(pts); wifiLineMesh.computeLineDistances();
+}
+
+// ── CEILING LIGHTS ──
+function addCeilingLight(x,z){
+  const group=new THREE.Group();
+  const box=new THREE.Mesh(new THREE.BoxGeometry(0.6,0.08,0.6),mkMat(0xeeeeee,0.4)); box.castShadow=true; group.add(box);
+  const panel=new THREE.Mesh(new THREE.BoxGeometry(0.52,0.02,0.52),new THREE.MeshStandardMaterial({color:0xfffde7,emissive:0xfffde7,emissiveIntensity:3.0}));
+  panel.position.y=-0.05; group.add(panel);
+  const wire=new THREE.Mesh(new THREE.CylinderGeometry(0.008,0.008,0.25,6),mkMat(0x333333,0.5)); wire.position.y=0.165; group.add(wire);
+  group.position.set(x,roomH-0.04,z); room3Group.add(group);
+  const light=new THREE.PointLight(0xfffde7,2.5,8); light.position.set(x,roomH-0.2,z); light.castShadow=true;
+  light.shadow.mapSize.set(512,512); room3Group.add(light);
+  return {group,light,bulbMat:panel.material,cone:null};
+}
+state.ceilingLights.light1=addCeilingLight(-2,-1);
+state.ceilingLights.light2=addCeilingLight(2,-1);
+
+function toggleLight(idx){
+  const l=state.ceilingLights[`light${idx}`]; if(!l) return;
+  const on=state.lightStates[`light${idx}`]=!state.lightStates[`light${idx}`];
+  l.bulbMat.color.setHex(on?0xffdd88:0x888888); l.bulbMat.emissive.setHex(on?0x442200:0x000000);
+  l.light.intensity=on?1.5:0;
+  document.getElementById(`lightBtn${idx}`)?.classList.toggle('on',on);
+  setStatus(`Гэрэл ${idx} ${on?'асааллаа':'унтраалаа'}`,'success');
+}
+window.toggleLight=toggleLight;
+
+// ── WALL SOCKET ──
+function createWallSocket(pos){
+  const g=new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(0.12,0.12,0.04),new THREE.MeshStandardMaterial({color:0xeeeecc})));
+  [-0.025,0.025].forEach(ox=>{
+    const h=new THREE.Mesh(new THREE.CylinderGeometry(0.012,0.012,0.05,8),new THREE.MeshStandardMaterial({color:0x111111}));
+    h.rotation.z=Math.PI/2; h.position.set(ox,0,0.01); g.add(h);
+  });
+  const ring=new THREE.Mesh(new THREE.RingGeometry(0.07,0.09,16),new THREE.MeshBasicMaterial({color:0xff4444,side:THREE.DoubleSide,transparent:true,opacity:0}));
+  ring.position.z=0.025; g.add(ring); state.powerLight=ring;
+  g.position.copy(pos); room3Group.add(g);
+}
+createWallSocket(new THREE.Vector3(-1.38,0.4,-0.2));
+
+// ── POWER ──
+function togglePower(){
+  state.routerOn=!state.routerOn;
+  const btn=document.getElementById('powerBtn');
+  const ind=state.indicators['router'];
+  if(state.routerOn){
+    if(btn){btn.textContent='Router Унтраах';btn.classList.add('on');}
+    if(ind){ind.material.color.setHex(0x00ff44);ind.material.emissive?.setHex(0x00ff44);}
+    if(state.powerLight){state.powerLight.material.opacity=0.8;state.powerLight.material.color.setHex(0x00ff44);}
+    startDashedFill();
+    setStatus('✅ Router асаагдлаа! Кабелийн төрөл сонгоод холбоно уу.','success');
+    document.getElementById('powerStatus') && (document.getElementById('powerStatus').textContent='Router: Асаалттай ✅');
+  } else {
+    if(btn){btn.textContent='⚡ Router Асаах';btn.classList.remove('on');}
+    if(ind) ind.material.color.setHex(0x444444);
+    if(state.powerLight) state.powerLight.material.opacity=0;
+    stopDashedFill();
+    state.packets.forEach(p=>room3Group.remove(p.mesh)); state.packets.length=0;
+    setStatus('Router унтарлаа.','');
+    document.getElementById('powerStatus') && (document.getElementById('powerStatus').textContent='Router: Унтарсан');
+    document.getElementById('dataStatus') && (document.getElementById('dataStatus').textContent='Өгөгдөл: Зогссон');
+  }
+}
+window.togglePower=togglePower;
+
+// ── INDICATORS ──
+function addIndicator(pos,name){
+  const l=new THREE.Mesh(new THREE.SphereGeometry(0.04,8,8),new THREE.MeshStandardMaterial({color:0x444444,emissive:0x000000,emissiveIntensity:0}));
+  l.position.set(pos.x,pos.y+0.25,pos.z); room3Group.add(l); state.indicators[name]=l;
+}
+
+// ── PACKETS ──
+function spawnPacket(from,to,color){
+  const m=new THREE.Mesh(new THREE.SphereGeometry(0.04,8,8),new THREE.MeshBasicMaterial({color}));
+  m.position.copy(from);
+  m.add(new THREE.Mesh(new THREE.SphereGeometry(0.07,8,8),new THREE.MeshBasicMaterial({color,transparent:true,opacity:0.3})));
+  room3Group.add(m); state.packets.push({mesh:m,from:from.clone(),to:to.clone(),t:0,speed:0.008+Math.random()*0.004});
+}
+function updatePackets(){
+  for(let i=state.packets.length-1;i>=0;i--){
+    const p=state.packets[i]; p.t+=p.speed;
+    if(p.t>=1){room3Group.remove(p.mesh);state.packets.splice(i,1);}
+    else p.mesh.position.lerpVectors(p.from,p.to,p.t);
+  }
+}
+let packetTimer=0;
+function spawnNetworkPackets(){
+  if(!state.routerOn) return;
+  const p=state.positions;
+  if(state.cables.rs&&state.cables.sp1&&state.cables.sp2&&p.router&&p.switch1&&p.pc1&&p.pc2){
+    spawnPacket(p.router.clone(),p.switch1.clone(),0xff3300);
+    setTimeout(()=>spawnPacket(p.switch1.clone(),p.pc1.clone(),0x00ff88),400);
+    setTimeout(()=>{spawnPacket(p.router.clone(),p.switch1.clone(),0xff6600);setTimeout(()=>spawnPacket(p.switch1.clone(),p.pc2.clone(),0x0088ff),400);},800);
+  } else if(state.cables.rs&&p.router&&p.switch1){
+    spawnPacket(p.router.clone(),p.switch1.clone(),0xff3300);
+  }
+  if(state.cables.pp&&p.pc1&&p.pc2){
+    spawnPacket(p.pc1.clone(),p.pc2.clone(),0xf97316);
+    setTimeout(()=>spawnPacket(p.pc2.clone(),p.pc1.clone(),0xf97316),600);
+  }
+}
+
+function checkAllConnected(){
+  const allDone=state.cables.rs&&state.cables.sp1&&state.cables.sp2&&state.cables.pp&&state.routerOn;
+  if(allDone){
+    setStatus('🏆 Бүх 4 холболт зөв! Мэдээлэл урсаж байна...','success');
+    document.getElementById('dataStatus') && (document.getElementById('dataStatus').textContent='Өгөгдөл: Идэвхтэй 🟢');
+    ['rs','sp1','sp2','pp'].forEach(k=>{if(cableObjects[k]){cableObjects[k].material.emissive.setHex(0x00aa44);cableObjects[k].material.emissiveIntensity=0.4;}});
+    Object.values(state.indicators).forEach(i=>{if(i) i.material.color.setHex(0x00ffcc);});
+    document.getElementById('resultMsg') && (document.getElementById('resultMsg').innerHTML='<span style="color:#00ff88">🏆 Бүх холболт амжилттай!</span>');
+  } else if(state.cables.rs&&state.cables.sp1&&state.cables.sp2&&state.routerOn){
+    document.getElementById('dataStatus') && (document.getElementById('dataStatus').textContent='Өгөгдөл: Хэсэгчлэн 🟡');
+  }
+}
+function updateScoreBoard(){
+  document.getElementById('correctCount') && (document.getElementById('correctCount').textContent=state.correctConns);
+  document.getElementById('wrongCount') && (document.getElementById('wrongCount').textContent=state.wrongAttempts);
+}
+function updateStatus(){
+  const c=Object.values(state.cables).filter(Boolean).length;
+  document.getElementById('cableStatus') && (document.getElementById('cableStatus').textContent=`🔌 Холболт: ${c}/${TOTAL_CONNS}`);
+}
+
+// ── GLB LOAD ──
+const loader=new GLTFLoader();
+loader.load(LAB_MODEL_URL,gltf=>{
+  const model=gltf.scene;
+  const box=new THREE.Box3().setFromObject(model);
+  const center=new THREE.Vector3(); box.getCenter(center);
+  model.position.y-=box.min.y; model.position.x-=center.x; model.position.z-=center.z;
+  room3Group.add(model);
+
+  // Find objects from lab4.glb
+  const findObj = (name) => {
+    let found = model.getObjectByName(name);
+    if (!found) {
+      model.traverse(child => {
+        if (child.name.toLowerCase().includes(name.toLowerCase())) found = child;
+      });
+    }
+    return found;
+  };
+
+  // Find the table from lab4.glb to place other models
+  const shiree1 = findObj('shiree1');
+  let tablePosition = new THREE.Vector3(0, 0, 0);
+  if (shiree1) {
+    shiree1.getWorldPosition(tablePosition);
+    shiree1.traverse(c=>{if(c.isMesh)c.material=new THREE.MeshStandardMaterial({color:new THREE.Color(0xD2B48C),roughness:0.6,metalness:0.2});});
+  } else {
+    console.warn('THREE.GLTFExporter: Table (shiree1) not found in lab4.glb. Placing models at default position.');
+    tablePosition.set(0, 0.7, 0); // Default height if table not found
+  }
+
+  const loadedModels = {};
+
+  // Load Router Model
+  loader.load(ROUTER_MODEL_URL, gltf => {
+    const routerModel = gltf.scene;
+    routerModel.position.set(tablePosition.x - 1.5, tablePosition.y + 0.05, tablePosition.z + 0.5);
+    routerModel.scale.set(0.6, 0.6, 0.6); // Increased scale for visibility
+    routerModel.rotation.y = Math.PI / 2;
+    room3Group.add(routerModel);
+    loadedModels.router = routerModel;
+    routerModel.traverse(o => {
+      if (o.isMesh) {
+        o.material = o.material.clone();
+        o.material.color.setHex(0x3366ff);
+        o.material.emissive.setHex(0x1144dd);
+        o.material.emissiveIntensity = 0.3;
+        o.material.roughness = 0.4;
+        o.material.metalness = 0.7;
+        o.userData.nodeName = 'router';
+        clickableObjects.push(o);
+      }
+    });
+    state.positions.router = routerModel.position.clone();
+    addIndicator(state.positions.router, 'router');
+    buildDashedCable(state.positions.router, new THREE.Vector3(state.positions.router.x + 0.5, state.positions.router.y + 0.15, state.positions.router.z + 0.3));
+    createWifiRings(state.positions.router);
+    phoneObj = createPhone(state.positions.router);
+    createWifiLine(state.positions.router, phoneObj.position);
+  }, undefined, err => { console.error('Error loading routermodel.glb:', err); setStatus('routermodel.glb олдсонгүй', 'error'); });
+
+  // Load Switch Model
+  loader.load(SWITCH_MODEL_URL, gltf => {
+    const switchModel = gltf.scene;
+    switchModel.position.set(tablePosition.x, tablePosition.y + 0.05, tablePosition.z + 0.5);
+    switchModel.scale.set(0.6, 0.6, 0.6); // Increased scale for visibility
+    room3Group.add(switchModel);
+    loadedModels.switch1 = switchModel;
+    switchModel.traverse(o => {
+      if (o.isMesh) {
+        o.material = o.material.clone();
+        o.material.color.setHex(0x22dd99);
+        o.material.emissive.setHex(0x11aa66);
+        o.material.emissiveIntensity = 0.2;
+        o.material.roughness = 0.5;
+        o.material.metalness = 0.6;
+        o.userData.nodeName = 'switch';
+        clickableObjects.push(o);
+      }
+    });
+    state.positions.switch1 = switchModel.position.clone();
+    addIndicator(state.positions.switch1, 'switch');
+  }, undefined, err => { console.error('Error loading switchmodel.glb:', err); setStatus('switchmodel.glb олдсонгүй', 'error'); });
+
+  // Load PC Models
+  loader.load(PC_MODEL_URL, gltf => {
+    const pcModel = gltf.scene;
+    const pc1 = pcModel.clone();
+    pc1.position.set(tablePosition.x + 1.5, tablePosition.y + 0.05, tablePosition.z + 0.5);
+    pc1.scale.set(0.6, 0.6, 0.6); // Increased scale for visibility
+    room3Group.add(pc1);
+    loadedModels.pc1 = pc1;
+    pc1.traverse(o => { 
+      if (o.isMesh) { 
+        o.material = o.material.clone();
+        o.material.color.setHex(0xff8844);
+        o.material.emissive.setHex(0xdd6622);
+        o.material.emissiveIntensity = 0.2;
+        o.material.roughness = 0.5;
+        o.material.metalness = 0.6;
+        o.userData.nodeName = 'pc1'; 
+        clickableObjects.push(o); 
+      } 
+    });
+    state.positions.pc1 = pc1.position.clone();
+    addIndicator(state.positions.pc1, 'pc1');
+
+    const pc2 = pcModel.clone();
+    pc2.position.set(tablePosition.x + 3.0, tablePosition.y + 0.05, tablePosition.z + 0.5);
+    pc2.scale.set(0.6, 0.6, 0.6); // Increased scale for visibility
+    room3Group.add(pc2);
+    loadedModels.pc2 = pc2;
+    pc2.traverse(o => { 
+      if (o.isMesh) { 
+        o.material = o.material.clone();
+        o.material.color.setHex(0xff6699);
+        o.material.emissive.setHex(0xdd3366);
+        o.material.emissiveIntensity = 0.2;
+        o.material.roughness = 0.5;
+        o.material.metalness = 0.6;
+        o.userData.nodeName = 'pc2'; 
+        clickableObjects.push(o); 
+      } 
+    });
+    state.positions.pc2 = pc2.position.clone();
+    addIndicator(state.positions.pc2, 'pc2');
+  }, undefined, err => { console.error('Error loading pcmodel.glb:', err); setStatus('pcmodel.glb олдсонгүй', 'error'); });
+
+  // Process monitors and other static elements from lab4.glb if they exist
+  // These are still expected to be part of lab4.glb
+  const monitor1 = findObj('monitor1');
+  const monitor2 = findObj('monitor2');
+  const screenTex=new THREE.TextureLoader().load(SCREEN_TEXTURE_URL);
+  screenTex.colorSpace = THREE.SRGBColorSpace;
+
+  [monitor1,monitor2].forEach(m=>{if(!m)return;m.traverse(o=>{if(o.isMesh){o.material=o.material.clone();o.material.map=screenTex;o.material.emissiveMap=screenTex;o.material.emissive.set(0xffffff);o.material.emissiveIntensity=1;}});});
+  const sandalColor=new THREE.Color(0x8B5A2B), shireeColor=new THREE.Color(0xD2B48C);
+  ['sandal1','sandal2'].forEach(n=>{const obj=model.getObjectByName(n);if(obj)obj.traverse(c=>{if(c.isMesh)c.material=new THREE.MeshStandardMaterial({color:sandalColor,roughness:0.6,metalness:0.2});});});
+  if(shiree1) shiree1.traverse(c=>{if(c.isMesh)c.material=new THREE.MeshStandardMaterial({color:shireeColor,roughness:0.6,metalness:0.2});}); // Keep table material
+  setStatus('✅ GLB ачаалагдлаа! [P] Router асаана уу → кабель сонгоод холбоно уу','success');
+},undefined,err=>{console.error(err);setStatus('lab4.glb олдсонгүй','error');});
+
+// ── KEYBOARD ──
+window.addEventListener('keydown',e=>{
+  if(!room3Group.visible) return;
+  if(e.key==='p'||e.key==='P') togglePower();
+  if(e.key==='1') setCableType('straight');
+  if(e.key==='2') setCableType('crossover');
+  if(e.key==='r'||e.key==='R') resetCables();
+  if(e.key==='l'||e.key==='L'){toggleLight(1);setTimeout(()=>toggleLight(2),200);}
+  if(e.key==='q'||e.key==='Q') selectConn(1);
+  if(e.key==='w'||e.key==='W') selectConn(2);
+  if(e.key==='e'||e.key==='E') selectConn(3);
+  if(e.key==='t'||e.key==='T') selectConn(4);
+});
+
+const setStatus=(msg,type='')=>{const el=document.getElementById('status');if(el){el.textContent=msg;el.className=type;}};
+
+// ── UPDATE ──
+let glowPhase=0;
+room3Group.userData.update=(delta,playerRig)=>{
+  if(playerRig) state.playerRig=playerRig;
+  if(renderer.xr.isPresenting){handleVRGamepad();updateVRHover();}
+  else{
+    hoverSphere.visible=false;
+    if(state.vrTempCable){
+        room3Group.remove(state.vrTempCable);
+        state.vrTempCable=null;
+    }
+  }
+  if(state.routerOn){packetTimer+=delta;if(packetTimer>1.2){packetTimer=0;spawnNetworkPackets();}}
+  updatePackets(); updateWifi(delta); updateWifiLine(); updateDashedCable(delta);
+  const allGlow=state.cables.rs&&state.cables.sp1&&state.cables.sp2&&state.cables.pp&&state.routerOn;
+  if(allGlow){
+    glowPhase+=delta*2;
+    const intensity=0.3+0.3*Math.sin(glowPhase);
+    ['rs','sp1','sp2','pp'].forEach(k=>{if(cableObjects[k])cableObjects[k].material.emissiveIntensity=intensity;});
+  }
+  if(state.routerOn&&state.powerLight) state.powerLight.material.opacity=0.5+0.4*Math.sin(glowPhase*1.5);
+};
+room3Group.userData.onClick = (activeRaycaster) => processVRNodeHit(getNodeHitFromRaycaster(activeRaycaster));
+room3Group.userData.onGripStart = (controller) => beginVRGrip(controller);
+room3Group.userData.onGripEnd = (controller) => endVRGrip(controller);
+room3Group.userData.dispose = () => {
+  renderer.domElement.removeEventListener('click', onCanvasClick);
+  renderer.domElement.removeEventListener('mousemove', onCanvasMove);
+  document.body.style.cursor = 'default';
+};
+room3Group.userData.toggleComputer=togglePower;
+return room3Group;
+}

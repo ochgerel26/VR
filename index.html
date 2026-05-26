@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script>
+  function startAR() { window.startAR && window.startAR(); }
+  function startVR() { window.startVR && window.startVR(); }
+</script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23091a2a'/%3E%3Cpath d='M18 22h28v5H18zm0 10h28v5H18zm0 10h20v5H18z' fill='%2300f5ff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="src/style.css">
+  <link rel="stylesheet" href="src/mr.css">
+  <title>Mixed Reality Lab</title>
+</head>
+<body class="mode-select">
+
+  <!-- ШИНЭЧЛЭГДСЭН ONBOAR NG ХЭСЭГ -->
+  <div id="ar-start">
+    <div class="onboarding-card">
+      <h1>MIXED REALITY<br>LAB</h1>
+      
+      
+
+      <div class="btn-group">
+        <button id="ar-launch-btn" class="main-launch-btn" onclick="startAR()">Mixed Reality start</button>
+        <button class="vr-btn" onclick="startVR()">VR Mode start</button>
+      </div>
+
+      <div id="ar-note">
+        WebXR Mixed Reality шаардлага:<br>
+        Hit-test дэмждэг хөтөч эсвэл headset шаардлагатай<br>
+        HTTPS холболт дээр ажиллана
+      </div>
+    </div>
+  </div>
+
+  <!-- ТАНЫ ҮНДСЭН MR OVERLAY ХЭСЭГ ХЭВЭЭРЭЭ БАЙНА -->
+  <div id="mr-mode-menu" aria-live="polite">
+    <div class="mr-mode-card">
+      <div class="mr-mode-top">
+        <div>
+          <div class="mr-mode-kicker">Mixed Reality</div>
+          <h2></h2>
+        </div>
+        <button type="button" id="mr-mode-back">Буцах</button>
+      </div>
+
+      <div class="mr-mode-grid">
+        <button type="button" class="mr-mode-option" data-panel="guide">
+          <span class="mr-mode-number">1</span>
+          <span><b>Заавар</b><small>Web ашиглах дэлгэрэнгүй заавар</small></span>
+        </button>
+        <button type="button" class="mr-mode-option" data-panel="devices">
+          <span class="mr-mode-number">2</span>
+          <span><b>Төхөөрөмж танилцуулга</b><small>AR card таньж 3D model харуулна</small></span>
+        </button>
+        <button type="button" class="mr-mode-option mr-mode-primary" data-panel="experiment">
+          <span class="mr-mode-number">3</span>
+          <span><b>Туршилт</b><small>Mixed Reality орчинд байршуулах</small></span>
+        </button>
+        <button type="button" class="mr-mode-option" data-panel="tasks">
+          <span class="mr-mode-number">4</span>
+          <span><b>Дасгал даалгавар</b><small>3 дасгал даалгавар</small></span>
+        </button>
+      </div>
+
+      <div class="mr-mode-panel" id="mr-panel-guide">
+        <h3>Web ашиглах дэлгэрэнгүй заавар</h3>
+        
+        <div style="background:rgba(0,245,255,0.05); border-left:3px solid rgba(0,245,255,0.4); padding:12px; margin:12px 0; border-radius:6px;">
+          <h4 style="margin:0 0 8px 0; color:#00f5ff;">🔍 Төхөөрөмж танилцуулга (Intro Mode)</h4>
+          <p style="margin:0; font-size:13px; color:#f3fdff;">
+            <strong>1. Карт уншуулах:</strong> AR карт (marker)-ыг камерын өмнө байрлуулж төхөөрөмжийн 3D загварыг гаргаж ирнэ.
+          </p>
+          <p style="margin:8px 0 0 0; font-size:13px; color:#92b8c6;">
+            • Төхөөрөмж бүрийн картыг тусад нь таньж ажиллана.<br>
+            • Загвар гарч ирэх хүртэл картыг хөдөлгөхгүй тогтвортой барина.
+          </p>
+        </div>
+
+        <div style="background:rgba(0,245,255,0.05); border-left:3px solid rgba(0,245,255,0.4); padding:12px; margin:12px 0; border-radius:6px;">
+          <h4 style="margin:0 0 8px 0; color:#00f5ff;">🎮 Загвартай харилцах</h4>
+          <p style="margin:0; font-size:13px; color:#f3fdff;">
+            <strong>2. Эргүүлэх:</strong> Дэлгэц дээр хуруугаараа шударч загварыг бүх талаас нь эргүүлж харна.
+          </p>
+          <p style="margin:8px 0 0 0; font-size:13px; color:#92b8c6;">
+            • Хөндлөн шударвал Y тэнхлэгээр, босоо шударвал X тэнхлэгээр эргэнэ.<br>
+            • Хоёр хуруугаар томруулж, жижигсгэх (zoom) боломжтой.
+          </p>
+          <p style="margin:8px 0 0 0; font-size:13px; color:#f3fdff;">
+            <strong>3. Мэдээлэл харах:</strong> Загвар эсвэл портууд дээр товшиж дэлгэрэнгүй мэдээллийн самбарыг нээнэ.
+          </p>
+          <p style="margin:8px 0 0 0; font-size:13px; color:#92b8c6;">
+            • Портын төрөл, хурд болон тохирох кабелийн зөвлөмжийг харна.<br>
+            • Төхөөрөмжийн ажиллах зарчим, протоколын мэдээллийг унших боломжтой.
+          </p>
+        </div>
+
+        <div style="background:rgba(0,245,255,0.05); border-left:3px solid rgba(0,245,255,0.4); padding:12px; margin:12px 0; border-radius:6px;">
+          <h4 style="margin:0 0 8px 0; color:#00f5ff;">🌐 Туршилт болон Даалгавар (Lab/Tasks)</h4>
+          <p style="margin:0; font-size:13px; color:#f3fdff;">
+            <strong>4. Байрлуулах:</strong> Гадаргуу илэрсэн үед дэлгэц дээр товшиж загварыг бодит орчинд байрлуулна.
+          </p>
+          <p style="margin:8px 0 0 0; font-size:13px; color:#92b8c6;">
+            • Сүлжээний бүтэц (topology) үүсгэхийн тулд хэд хэдэн төхөөрөмж байрлуулна.<br>
+            • "Delete" товчоор сонгогдсон төхөөрөмжийг устгана.
+          </p>
+          <p style="margin:8px 0 0 0; font-size:13px; color:#f3fdff;">
+            <strong>5. Холболт үүсгэх:</strong> "Cable Tool" ашиглан хоёр төхөөрөмжийг хооронд нь холбоно.
+          </p>
+          <p style="margin:8px 0 0 0; font-size:13px; color:#92b8c6;">
+            • Төхөөрөмжийн төрөлд тохирох (Straight/Cross) кабелийг заавал сонгоно.<br>
+            • Холболт амжилттай болбол ногоон өнгөөр, буруу бол улаан өнгөөр ялгарна.
+          </p>
+        </div>
+
+        <div style="background:rgba(255,103,87,0.08); border-left:3px solid rgba(255,103,87,0.4); padding:12px; margin:12px 0; border-radius:6px;">
+          <h4 style="margin:0 0 8px 0; color:#ff9999;">⚙️ Тавигдах шаардлага</h4>
+          <p style="margin:0; font-size:13px; color:#f3fdff;">
+            • WebXR дэмждэг хөтөч (Android-д Chrome, iOS-д WebXR Viewer).<br>
+            • Камерын зөвшөөрөл болон HTTPS нууцлалтай холболт шаардлагатай.<br>
+            • Гадаргуу илрүүлэхдээ утсаа зөөлөн хөдөлгөж орчноо таниулна.
+          </p>
+        </div>
+      </div>
+
+      <div class="mr-mode-panel" id="mr-panel-tasks">
+        <div id="dasgal-list" class="dasgal-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="mr-overlay" aria-live="polite">
+    <button type="button" id="mr-menu-toggle" aria-expanded="false" aria-controls="mr-drawer" aria-label="Open mixed reality menu">
+      <span class="mr-menu-icon" aria-hidden="true">
+        <span class="mr-menu-row"><span class="mr-dot"></span><span class="mr-line"></span></span>
+        <span class="mr-menu-row"><span class="mr-dot"></span><span class="mr-line"></span></span>
+        <span class="mr-menu-row"><span class="mr-dot"></span><span class="mr-line"></span></span>
+      </span>
+    </button>
+    <div class="mr-drawer" id="mr-drawer">
+      <div class="mr-head">
+        <div>
+          <div class="mr-title">Mixed Reality Placement</div>
+          <div class="mr-subtitle">Model songood orchin deer tovshij bairluulna</div>
+        </div>
+      </div>
+      <div class="mr-model-grid" id="mr-model-grid"></div>
+      <div class="mr-transform-tools">
+        <div class="mr-section-label">Transform</div>
+        <div class="mr-transform-grid">
+          <button type="button" id="mr-rotate-x-neg">Rotate X-</button>
+          <button type="button" id="mr-rotate-x-pos">Rotate X+</button>
+          <button type="button" id="mr-rotate-y-neg">Rotate Y-</button>
+          <button type="button" id="mr-rotate-y-pos">Rotate Y+</button>
+          <button type="button" id="mr-rotate-z-neg">Rotate Z-</button>
+          <button type="button" id="mr-rotate-z-pos">Rotate Z+</button>
+          <button type="button" id="mr-scale-down">Scale -</button>
+          <button type="button" id="mr-scale-up">Scale +</button>
+        </div>
+      </div>
+      <div class="mr-actions">
+        <button type="button" id="mr-remove-last">Suuliinhiig ustgah</button>
+        <button type="button" id="mr-clear-all">Bugdiig tseverleh</button>
+      </div>
+      <div class="mr-status" id="mr-status">Mixed Reality session ehluulj model songono uu.</div>
+    </div>
+  </div>
+
+  <!-- Enhanced Device Popup with Ports and Cables -->
+  <div id="popup">
+    <div id="popup-arrow"></div>
+    <div class="popup-head">
+      <span id="popup-icon">Device</span>
+      <div>
+        <div id="popup-name">DEVICE</div>
+        <div id="popup-type">Network Device</div>
+      </div>
+      <div class="popup-close" onclick="closePanel()">X</div>
+    </div>
+    
+    <!-- Device Information -->
+    <ul class="popup-list" id="popup-list"></ul>
+    
+    <!-- Ports Section -->
+    <div id="popup-ports-section" class="popup-ports-section">
+      <div class="ports-label">ПОРТУУД</div>
+      <div id="popup-ports" class="popup-ports"></div>
+    </div>
+    
+    <!-- Connected Cables Section -->
+    <div id="popup-cables-section" class="popup-cables-section">
+      <div class="cables-label">ХОЛБОСОН КАБЕЛУУД</div>
+      <div id="popup-cables" class="popup-cables"></div>
+    </div>
+    
+    <!-- Media -->
+    <div id="popup-media"></div>
+  </div>
+
+  <!-- Protocols Reference Panel -->
+  <div id="protocols-panel" class="protocols-panel">
+    <div class="protocols-header">
+      <h2>СҮЛЖЭЭ ПРОТОКОЛУУД</h2>
+      <button id="protocols-close" class="protocols-close" onclick="closeProtocolsPanel()">✕</button>
+    </div>
+    <div class="protocols-content">
+      <div class="protocols-tabs">
+        <button class="protocol-tab active" data-protocol="tcp-ip">TCP/IP</button>
+        <button class="protocol-tab" data-protocol="dns">DNS</button>
+        <button class="protocol-tab" data-protocol="dhcp">DHCP</button>
+        <button class="protocol-tab" data-protocol="http-https">HTTP/HTTPS</button>
+        <button class="protocol-tab" data-protocol="icmp">ICMP</button>
+      </div>
+      <div id="protocol-details" class="protocol-details"></div>
+    </div>
+  </div>
+
+  <!-- Protocols Button (on AR/VR menu) -->
+  <button id="protocols-btn" class="protocols-btn" title="Протоколууд" onclick="openProtocolsPanel()">📡 Протоколууд</button>
+
+  <div id="scene-container"></div>
+  <script type="module" src="src/main.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
+  <script>eruda.init();</script>
+</body>
+</html>
